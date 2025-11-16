@@ -1,0 +1,10 @@
+services:
+  detector:
+    build: .
+    environment:
+      - REDPANDA_BROKERS=redpanda:9092
+      - TRAIN=false        # ← CHANGE TO 'true' ONLY FIRST TIME
+    volumes:
+      - ./artifacts:/app/artifacts   # ← MODEL PERSISTED HERE
+      - ./data:/app/data             # ← (optional) raw data
+    restart: unless-stopped
