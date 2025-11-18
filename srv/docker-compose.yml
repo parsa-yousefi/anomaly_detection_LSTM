@@ -8,6 +8,7 @@ services:
       - TRAIN=false  # First time only
     volumes:
       - ./artifacts:/app/artifacts   # ← MODEL PERSISTED HERE
+      - /Users/parsa/Documents/AD-LSTM/src:/app/src
     restart: unless-stopped
     networks:
       - analytics-stack

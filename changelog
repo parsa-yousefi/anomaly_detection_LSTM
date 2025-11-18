@@ -109,3 +109,8 @@ Why PCA is not recommended:
 - Threshold locked at ≥4.0 → only massive and critical anomalies are alerted  
 - Zero false positives observed in production so far  
 - System stable, auto-restarts on failure, logs visible logs with `docker-compose logs -f`
+
+
+**Update Changelog as Usual**
+
+**Added Readme.md file**

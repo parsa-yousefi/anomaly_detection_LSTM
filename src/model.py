@@ -113,18 +113,17 @@ class FluctuationDetector:
         print("Model weights + artifacts saved")
 
     def load(self):
-        # Rebuild model architecture
-        self.build_model()  # ← THIS IS KEY
-        
-        # Load weights
-        self.model.load_weights(f"{self.artifacts_dir}/model_weights.weights.h5")
-        
-        # Load artifacts
+# === STEP 1: FIRST load vocab and scaler ===
         with open(f"{self.artifacts_dir}/artifacts.pkl", 'rb') as f:
             self.vocab, self.embed_dims, self.scaler, self.threshold = pickle.load(f)
         
-        print(f"Model loaded — threshold = {self.threshold:.6f}")
-
+        print(f"Artifacts loaded — vocab size: {len(self.vocab.get('service', {}))} services")
+        
+        # === STEP 2: NOW build model (vocab exists!) ===
+        self.build_model()
+        self.model.load_weights(f"{self.artifacts_dir}/model_weights.weights.h5")
+        
+        print(f"Model loaded — threshold = {self.threshold:.3f}")
     def _window_gen(self, records):
         import pandas as pd
         df = pd.DataFrame(records).sort_values('window_start')
