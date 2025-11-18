@@ -18,7 +18,7 @@ app = Application(
 )
 
 input_topic = app.topic(INPUT_TOPIC)
-output_topic = app.topic(OUTPUT_TOPIC)
+output_topic = app.topic(OUTPUT_TOPIC, value_serializer="json")
 
 detector = FluctuationDetector()
 
@@ -33,7 +33,7 @@ if TRAIN_FIRST:
     )
 
     train_input = training_app.topic(INPUT_TOPIC)
-    train_output = training_app.topic(OUTPUT_TOPIC)
+    train_output = training_app.topic(OUTPUT_TOPIC, value_serializer="json")
     
     with training_app.get_consumer() as consumer:
         consumer.subscribe([train_input.name])
@@ -66,45 +66,54 @@ else:
 
 print("Starting live detection...")
 with app.get_producer() as producer:
-    # USE LOW-LEVEL CONSUMER — NEVER FAILS ON INT KEYS
     with app.get_consumer() as consumer:
         consumer.subscribe([input_topic.name])
-        print("Subscribed to raw_data — waiting for new messages...")
-        
+        print("LIVE DETECTION ACTIVE — monitoring raw_data topic")
+
         while True:
             msg = consumer.poll(1.0)
             if msg is None:
                 continue
             if msg.error():
                 continue
-                
-            # Decode value
-            raw_value = msg.value()
-            if isinstance(raw_value, bytes):
+
+            # === THIS IS THE FINAL FIX ===
+            value = msg.value()
+            key = msg.key()
+
+            # Handle deserialized value (dict) OR bytes
+            if isinstance(value, dict):
+                record = value
+            elif isinstance(value, (bytes, bytearray)):
                 try:
-                    record = json.loads(raw_value.decode('utf-8'))
+                    record = json.loads(value.decode('utf-8'))
                 except:
                     continue
             else:
-                record = raw_value
-            
+                continue  # skip invalid
+
             # Predict
             result = detector.predict(record)
             if result and result[0]:
                 anomaly = record.copy()
                 anomaly["anomaly_score"] = float(result[1])
                 anomaly["detector"] = "lstm_ae"
-                
-                # Key as string (handles int, str, None)
-                key = msg.key
-                if isinstance(key, int):
-                    key = str(key)
-                elif key is None:
-                    key = "unknown"
-                
+
+                # Safe key handling
+                safe_key = "unknown"
+                if key is not None:
+                    if isinstance(key, (int, str)):
+                        safe_key = str(key)
+                    elif isinstance(key, (bytes, bytearray)):
+                        try:
+                            safe_key = key.decode('utf-8')
+                        except:
+                            safe_key = str(key)
+
                 producer.produce(
                     topic=OUTPUT_TOPIC,
-                    value=anomaly,
-                    key=key
+                    value=json.dumps(anomaly).encode('utf-8'),
+                    key=safe_key
                 )
-                print(f"ANOMALY → {record.get('srcip')} | score={result[1]:.4f}")
+                print(f"ANOMALY → {record.get('srcip', 'unknown')} | score={result[1]:.4f}")
+

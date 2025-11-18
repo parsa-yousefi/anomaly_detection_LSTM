@@ -4,6 +4,7 @@ WORKDIR /app
 COPY ./srv/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY ./src/main.py ./src/model.py .
+COPY ./src/main.py .
+COPY ./src/model.py .
 
-CMD ["python", "main.py"]
+CMD ["python", "-u", "main.py"]
