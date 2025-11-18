@@ -5,7 +5,7 @@ services:
       dockerfile: src/Dockerfile
     environment:
       - REDPANDA_BROKERS=redpanda:9092
-      - TRAIN=true  # First time only
+      - TRAIN=false  # First time only
     volumes:
       - ./artifacts:/app/artifacts   # ← MODEL PERSISTED HERE
     restart: unless-stopped
