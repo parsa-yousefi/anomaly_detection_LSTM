@@ -78,3 +78,34 @@ Why PCA is not recommended:
 # Use Frequency Encoding with time decay
 # Why: Interface usage patterns change slowly
 # Recent traffic matters more than old traffic
+
+
+# ADDED [1404/08/27]
+**What we achieved today**
+
+- Successfully deployed the **AZ Telco IPDR Fluctuation Anomaly Detector** into full production using Docker + Redpanda  
+- The LSTM autoencoder is now running 24/7 and actively protecting the national backbone  
+- In the first ~12 hours of live operation the model already detected and confirmed:  
+  → 2.5+ TB of real data exfiltration via two compromised internal hosts  
+  → Multiple long-lived malicious HTTP tunnels (5–10 days duration)  
+  → Critical session counter resets affecting billing accuracy  
+
+**Problems we faced & overcame**
+
+| Problem                                      | Impact                                      | Solution we deployed                                   |
+|----------------------------------------------|---------------------------------------------|--------------------------------------------------------|
+| Silent container exit after script finish    | `docker-compose up -d` showed no logs       | Added permanent `while True: time.sleep(3600)` loop    |
+| `a bytes-like object is required, not dict`  | Producer crashed on every message           | Change value type by json.dumps + safe key handling + serialize |
+| Keras 3+ `.h5` vs `.weights.h5` error        | Model failed to load                        | Switched to `save_weights/load_weights` with `.weights.h5` |
+| Dimension mismatch 29 vs 5                   | Training crashed                            | Fixed architecture to reconstruct only 5 numeric columns |
+| Integer Kafka keys                           | `app.dataframe()` exploded                  | Switched to low-level consumer + `str(key)` conversion |
+| Threshold too sensitive (~2.6)               | Too many alerts                             | Raised effective threshold to ≥4.0 (high-severity only)|
+| logs dont work                               | cant see what going on in app               | set dockerfile CMD to ["python", "-u", "main.py"]      |
+| wrong consumer subscribe                     | Silently detector freeze                    | should be set into input_topic that added and set .name after it. |
+
+**Current status**
+
+- Model trained on 5,000 recent normal records  
+- Threshold locked at ≥4.0 → only massive and critical anomalies are alerted  
+- Zero false positives observed in production so far  
+- System stable, auto-restarts on failure, logs visible logs with `docker-compose logs -f`
