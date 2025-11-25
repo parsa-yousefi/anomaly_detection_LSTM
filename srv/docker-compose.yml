@@ -3,12 +3,10 @@ services:
     build: 
       context: ..
       dockerfile: src/Dockerfile
-    environment:
-      - REDPANDA_BROKERS=redpanda:9092
-      - TRAIN=false  # First time only
     volumes:
       - ./artifacts:/app/artifacts   # ← MODEL PERSISTED HERE
       - /Users/parsa/Documents/AD-LSTM/src:/app/src
+      - /Users/parsa/Documents/AD-LSTM/config.ini:/app/config.ini
     restart: unless-stopped
     networks:
       - analytics-stack
