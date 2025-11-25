@@ -4,11 +4,10 @@ import json
 import time
 from quixstreams import Application
 from model import FluctuationDetector
+from config import TRAIN, INPUT_TOPIC, OUTPUT_TOPIC, BROKERS
 
-INPUT_TOPIC = "raw_data"
-OUTPUT_TOPIC = "anomalies"
-BOOTSTRAP = os.getenv("REDPANDA_BROKERS", "redpanda:19092")
-TRAIN_FIRST = os.getenv("TRAIN", "true").lower() == "true"
+BOOTSTRAP = BROKERS
+TRAIN_FIRST = TRAIN
 
 app = Application(
     broker_address=BOOTSTRAP,

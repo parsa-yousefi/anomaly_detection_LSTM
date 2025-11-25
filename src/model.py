@@ -6,23 +6,27 @@ from collections import deque
 import pickle
 import os
 import warnings
+from config import NUM_COLS, CAT_COLS, SEQ_LEN, ARTIFACTS_DIR, THRESHOLD, DYNAMIC_PCT
+
 
 warnings.filterwarnings("ignore", message="X does not have valid feature names")
 
 
-SEQ_LEN = 12
-CAT_COLS = ['service', 'srcintf', 'dstintf']
-NUM_COLS = ['duration', 'sentpkt', 'rcvdpkt', 'sent_mega_byte', 'rcvd_mega_byte']  # ONLY 5
 
 class FluctuationDetector:
-    def __init__(self, artifacts_dir="artifacts"):
-        self.artifacts_dir = artifacts_dir
+    def __init__(self):
         self.vocab = {}
         self.embed_dims = {}
         self.scaler = None
         self.model = None
         self.threshold = 0.0
         self.buffers = {}
+        self.artifacts_dir = ARTIFACTS_DIR
+        self.num_cols = NUM_COLS
+        self.cat_cols = CAT_COLS
+        self.seq_len = SEQ_LEN
+        self.threshold_fixed = THRESHOLD
+        self.dynamic_pct = DYNAMIC_PCT
 
     def build_vocab_and_scaler(self, records):
         import pandas as pd
@@ -30,7 +34,7 @@ class FluctuationDetector:
         print("Columns in data:", list(df.columns))
 
         # Categorical
-        for col in CAT_COLS:
+        for col in self.cat_cols:
             if col not in df.columns:
                 df[col] = 'unknown'
             uniq = df[col].astype(str).unique()
@@ -38,33 +42,33 @@ class FluctuationDetector:
             self.vocab[col]['<UNK>'] = 0
 
         # Numeric — force float
-        for col in NUM_COLS:
+        for col in self.num_cols:
             if col not in df.columns:
                 df[col] = 0.0
             df[col] = pd.to_numeric(df[col], errors='coerce').fillna(0.0)
 
         # RE-CREATE SCALER FRESH
         self.scaler = StandardScaler()
-        self.scaler.fit(df[NUM_COLS])
-        print(f"Scaler fitted on {len(NUM_COLS)} columns: {NUM_COLS}")
+        self.scaler.fit(df[self.num_cols])
+        print(f"Scaler fitted on {len(self.num_cols)} columns: {self.num_cols}")
 
         # Calculate embed dims
-        for col in CAT_COLS:
+        for col in self.cat_cols:
             n = len(self.vocab[col])
             self.embed_dims[col] = min(50, max(8, int(np.log2(n or 1))))
             print(f"Embedding {col}: {self.embed_dims[col]} dim, {n} unique")
 
     def build_model(self):
         # Re-calculate embed_dims if missing
-        for col in CAT_COLS:
+        for col in self.cat_cols:
             if col not in self.embed_dims:
                 n = len(self.vocab[col])
                 self.embed_dims[col] = min(50, max(8, int(np.log2(n or 1))))
 
-        service_in = tf.keras.Input(shape=(SEQ_LEN,), dtype='int32', name='input_service')
-        srcintf_in = tf.keras.Input(shape=(SEQ_LEN,), dtype='int32', name='input_srcintf')
-        dstintf_in = tf.keras.Input(shape=(SEQ_LEN,), dtype='int32', name='input_dstintf')
-        num_in     = tf.keras.Input(shape=(SEQ_LEN, len(NUM_COLS)), name='input_numeric')
+        service_in = tf.keras.Input(shape=(self.seq_len,), dtype='int32', name='input_service')
+        srcintf_in = tf.keras.Input(shape=(self.seq_len,), dtype='int32', name='input_srcintf')
+        dstintf_in = tf.keras.Input(shape=(self.seq_len,), dtype='int32', name='input_dstintf')
+        num_in     = tf.keras.Input(shape=(self.seq_len, len(self.num_cols)), name='input_numeric')
 
         # Embeddings
         embs = [
@@ -76,11 +80,11 @@ class FluctuationDetector:
 
         # Encoder-Decoder
         enc = tf.keras.layers.LSTM(64, return_state=True)(x)
-        dec = tf.keras.layers.RepeatVector(SEQ_LEN)(enc[0])
+        dec = tf.keras.layers.RepeatVector(self.seq_len)(enc[0])
         dec = tf.keras.layers.LSTM(64, return_sequences=True)(dec, initial_state=enc[1:])
 
         # CRITICAL: ONLY RECONSTRUCT THE NUMERIC PART (5 dims)
-        out = tf.keras.layers.TimeDistributed(tf.keras.layers.Dense(len(NUM_COLS)))(dec)
+        out = tf.keras.layers.TimeDistributed(tf.keras.layers.Dense(len(self.num_cols)))(dec)
 
         self.model = tf.keras.Model(inputs=[service_in, srcintf_in, dstintf_in, num_in], outputs=out)
         self.model.compile('adam', 'mse')
@@ -88,6 +92,12 @@ class FluctuationDetector:
 
 
     def train(self, records):
+        if self.dynamic_pct > 0:
+            self.threshold = np.percentile(errors, self.dynamic_pct)
+            print(f"Dynamic threshold ({self.dynamic_pct}th): {self.threshold:.3f}")
+        else:
+            self.threshold = self.threshold_fixed
+            print(f"Fixed threshold from config: {self.threshold:.1f}")
         self.build_vocab_and_scaler(records)
         self.build_model()
 
@@ -102,7 +112,6 @@ class FluctuationDetector:
         for batch_x, batch_y in self._window_gen(records):
             pred = self.model.predict(batch_x, verbose=0)
             errors.append(np.mean(np.abs(batch_y - pred)))
-        self.threshold = np.percentile(errors, 99.9)  # top 0.1% = anomaly
         print(f"Threshold set to {self.threshold:.6f}")
 
         # SAVE ONLY WEIGHTS + ARTIFACTS
@@ -115,8 +124,16 @@ class FluctuationDetector:
     def load(self):
 # === STEP 1: FIRST load vocab and scaler ===
         with open(f"{self.artifacts_dir}/artifacts.pkl", 'rb') as f:
-            self.vocab, self.embed_dims, self.scaler, self.threshold = pickle.load(f)
-        
+            self.vocab, self.embed_dims, self.scaler, saved_threshold = pickle.load(f)
+
+        # === CONFIG OVERRIDE WINS ===
+        if self.threshold_fixed > 0:
+            print(f"Threshold OVERRIDDEN by config.ini: {saved_threshold:.3f} → {self.threshold_fixed:.1f}")
+            self.threshold = self.threshold_fixed
+        else:
+            self.threshold = saved_threshold
+            print(f"Using threshold from training: {self.threshold:.3f}")
+
         print(f"Artifacts loaded — vocab size: {len(self.vocab.get('service', {}))} services")
         
         # === STEP 2: NOW build model (vocab exists!) ===
@@ -127,16 +144,16 @@ class FluctuationDetector:
     def _window_gen(self, records):
         import pandas as pd
         df = pd.DataFrame(records).sort_values('window_start')
-        Xc = {c: [] for c in CAT_COLS}
+        Xc = {c: [] for c in self.cat_cols}
         Xn = []
 
         for _, r in df.iterrows():
-            for c in CAT_COLS:
+            for c in self.cat_cols:
                 Xc[c].append(self.vocab[c].get(str(r.get(c, 'unknown')), 0))
             num_vec = [float(r.get(col, 0)) for col in NUM_COLS]
             Xn.append(self.scaler.transform([num_vec])[0])
 
-            if len(Xn) == SEQ_LEN:
+            if len(Xn) == self.seq_len:
                 yield [
                     np.array([Xc['service']]),
                     np.array([Xc['srcintf']]),
@@ -144,23 +161,23 @@ class FluctuationDetector:
                     np.array([Xn])
                 ], np.array([Xn])   # ← TARGET = ONLY NUMERIC (5 dims)
 
-                for c in CAT_COLS: Xc[c].pop(0)
+                for c in self.cat_cols: Xc[c].pop(0)
                 Xn.pop(0)
 
 
     def predict(self, record):
         key = record.get('srcip', 'global')
         if key not in self.buffers:
-            self.buffers[key] = {c: deque(maxlen=SEQ_LEN) for c in CAT_COLS}
-            self.buffers[key]['num'] = deque(maxlen=SEQ_LEN)
+            self.buffers[key] = {c: deque(maxlen=self.seq_len) for c in self.cat_cols}
+            self.buffers[key]['num'] = deque(maxlen=self.seq_len)
 
         buf = self.buffers[key]
-        for c in CAT_COLS:
+        for c in self.cat_cols:
             buf[c].append(self.vocab[c].get(str(record.get(c, 'unknown')), 0))
-        num_vec = self.scaler.transform([[float(record.get(col, 0)) for col in NUM_COLS]])[0]
+        num_vec = self.scaler.transform([[float(record.get(col, 0)) for col in self.num_cols]])[0]
         buf['num'].append(num_vec)
 
-        if len(buf['num']) < SEQ_LEN:
+        if len(buf['num']) < self.seq_len:
             return None
 
         model_in = [

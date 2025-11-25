@@ -114,3 +114,30 @@ Why PCA is not recommended:
 **Update Changelog as Usual**
 
 **Added Readme.md file**
+
+# ADDED [1404/09/04]
+
+- Introduced ConfigParser: Added config.ini file and config.py module to make the project fully configuration-driven. This allows easy changes to variables like threshold, topics, train mode, and feature columns without touching code.
+- Global Access Setup: Created config.py to load config.ini at startup and provide shared access to all settings (e.g., TRAIN, THRESHOLD, NUM_COLS, CAT_COLS) across main.py and model.py.
+- Feature Columns Made Dynamic: Moved NUM_COLS and CAT_COLS to config.ini as comma-separated lists, allowing runtime changes to monitored features.
+- Threshold Override Logic: Implemented logic in model.py to prefer config.ini THRESHOLD over saved values, enabling live tuning without retraining.
+- Model & Artifacts Handling: Adjusted save/load to handle config overrides early, ensuring consistency in air-gapped environments.
+
+# PROBLEMS
+- Boolean Parsing Errors: configparser rejected values like False or false # comment as invalid booleans.
+- Comments on Value Lines: Inline comments (e.g., TRAIN = false # comment) were read as part of the value, causing "Not a boolean" errors.
+- Load Order Mismatch: Loading pickle before config overrides led to old thresholds overriding new config values.
+- KeyError on Vocab: Building model before loading vocab caused crashes on missing keys like 'service'.
+- Air-Gap Compatibility: Needed to ensure changes (e.g., threshold) work without rebuilding images.
+
+# SOLUTION 
++ Fixed Boolean Parsing: Standardized on lowercase true/false without inline comments; moved comments to separate lines.
++ Comment Handling: Prohibited inline comments on value lines; enforced separate comment lines.
++ Reordered Load Sequence: In load(), first load pickle, then apply config overrides before building model.
++ Safety Checks: Added checks in build_model() for vocab existence; recalculate embed dims dynamically.
++ Air-Gap Workflow: Use docker save with --platform linux/amd64 on Mac for amd64 .tar; mount src/ and config.ini as volumes for live edits on production without rebuilds.
+
+# IMPACT
+• Easier Maintenance: Change threshold or features → edit config.ini → restart → done (no code changes).
+• Air-Gap Ready: Transfer one .tar image; edit config/code live on production server.
+• Stability: No more parsing errors, mismatches, or silent overrides.
