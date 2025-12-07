@@ -2,7 +2,7 @@ services:
   detector:
     build: 
       context: ..
-      dockerfile: src/Dockerfile
+      dockerfile: src/dockerfile
     volumes:
       - ./artifacts:/app/artifacts   # ← MODEL PERSISTED HERE
       - /Users/parsa/Documents/AD-LSTM/src:/app/src
