@@ -4,7 +4,7 @@ import json
 import time
 from quixstreams import Application
 from model import FluctuationDetector
-from config import TRAIN, INPUT_TOPIC, OUTPUT_TOPIC, BROKERS
+from config import TRAIN, INPUT_TOPIC, OUTPUT_TOPIC, BROKERS, OUTPUT_KEEP_COLS
 
 BOOTSTRAP = BROKERS
 TRAIN_FIRST = TRAIN
@@ -20,6 +20,20 @@ input_topic = app.topic(INPUT_TOPIC)
 output_topic = app.topic(OUTPUT_TOPIC, value_serializer="json")
 
 detector = FluctuationDetector()
+
+NUM_COLS = ['duration', 'sentpkt', 'rcvdpkt', 'sent_mega_byte', 'rcvd_mega_byte']
+
+def convert_to_float(record):
+    for col in NUM_COLS:
+        val = record.get(col)
+        if val is None or val == "" or str(val).lower() in ["null", "n/a", "none"]:
+            record[col] = 0.0
+        else:
+            try:
+                record[col] = float(str(val))
+            except Exception as e:
+                print(e)
+    return record
 
 if TRAIN_FIRST:
     print("TRAINING MODE — Collecting 5,000 recent records...")
@@ -90,6 +104,14 @@ with app.get_producer() as producer:
                     continue
             else:
                 continue  # skip invalid
+
+            clean_record = {}
+
+            for col in OUTPUT_KEEP_COLS:
+                if col in record:
+                    clean_record[col] = record[col]
+            
+            clean_record = convert_to_float(clean_record)
 
             # Predict
             result = detector.predict(record)
